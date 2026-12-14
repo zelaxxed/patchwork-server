@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: patchwork-server
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: PROXY_PASSWORD
+        sync: false
+      - key: RELAY_KEY
+        sync: false

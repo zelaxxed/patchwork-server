@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Patchwork Browser</title>
+<style>
+  html,body{margin:0;height:100%;background:#fff;font:14px system-ui,-apple-system,Segoe UI,sans-serif;color:#1b1b24}
+  #sj{position:fixed;inset:0;width:100%;height:100%;border:0;display:block;background:#fff}
+  #veil{position:fixed;inset:0;display:grid;place-items:center;background:#f6f4ef;z-index:2;text-align:center}
+  #veil.off{display:none}
+  .card{max-width:340px;padding:28px}
+  .dot{width:10px;height:10px;border-radius:50%;background:#7c6cf2;display:inline-block;margin:0 3px;animation:b 1s infinite ease-in-out}
+  .dot:nth-child(2){animation-delay:.15s}.dot:nth-child(3){animation-delay:.3s}
+  @keyframes b{0%,80%,100%{transform:scale(.5);opacity:.4}40%{transform:scale(1);opacity:1}}
+  input{font:inherit;padding:9px 12px;border-radius:10px;border:1.5px solid #c9c4b8;width:100%;box-sizing:border-box;margin:12px 0 8px}
+  button{font:inherit;font-weight:600;padding:9px 16px;border-radius:10px;border:0;background:#1b1b24;color:#fff;cursor:pointer}
+  small{color:#6b6878}
+</style>
+<script src="/frame-config.js"></script>
+<script src="/bootstrap-init.js"></script>
+</head>
+<body>
+<iframe id="sj" title="Web page" allow="fullscreen; autoplay; clipboard-read; clipboard-write; encrypted-media; picture-in-picture"></iframe>
+<div id="veil"><div class="card" id="vc"><span class="dot"></span><span class="dot"></span><span class="dot"></span><p><small>Starting the proxy…</small></p></div></div>
+<script type="module">
+  /* This page is loaded inside Patchwork's Browser window. Patchwork tells it where to go
+     with postMessage, and it reports back the address, title and loading state. */
+  const tell = m => parent !== window && parent.postMessage({ pwFrame: true, ...m }, "*");
+  const veil = document.getElementById("veil"), vc = document.getElementById("vc"), el = document.getElementById("sj");
+  const q = new URLSearchParams(location.hash.slice(1));
+  let frame, pending = q.get("go");
+
+  async function unlock() {
+    if (!window.PW_CONFIG?.password || sessionStorage.pwOk) return;
+    await new Promise(done => {
+      vc.innerHTML = '<b>This proxy has a password</b><input type="password" id="pw" placeholder="Password" autofocus><button id="ok">Unlock</button><p><small id="er"></small></p>';
+      const go = async () => { const r = await fetch("/unlock", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password: pw.value }) }).then(r => r.json()).catch(() => ({})); if (r.ok) { sessionStorage.pwOk = 1; done(); } else er.textContent = "That password didn't work."; };
+      ok.onclick = go; pw.onkeydown = e => { if (e.key === "Enter") go(); };
+    });
+    vc.innerHTML = '<span class="dot"></span><span class="dot"></span><span class="dot"></span><p><small>Starting the proxy…</small></p>';
+  }
+
+  try {
+    await unlock();
+    const controller = await initBootstrap();
+    const U = window.$scramjetUtils || {};
+    const plugins = [];
+    if (U.HttpCachePlugin) plugins.push(new U.HttpCachePlugin());
+    if (U.UrlWatcherPlugin) plugins.push(new U.UrlWatcherPlugin(url => tell({ type: "url", url })));
+    if (U.EventHandlerPlugin && U.LinkHandlerPlugin) plugins.push(new U.EventHandlerPlugin(), new U.LinkHandlerPlugin(url => tell({ type: "newtab", url })));
+    if (U.CatchEscapedLinksPlugin) plugins.push(new U.CatchEscapedLinksPlugin(url => { tell({ type: "newtab", url: url.href }); return new URL("/frame.html#go=" + encodeURIComponent(url.href), location.origin); }));
+    frame = controller.createFrame(el, { plugins });
+    veil.classList.add("off");
+    tell({ type: "ready" });
+    el.addEventListener("load", () => {
+      let title = "", icon = "";
+      try { const d = el.contentDocument; title = d.title; const l = d.querySelector('link[rel~="icon"]'); icon = l ? l.href : ""; } catch {}
+      tell({ type: "load", title, icon });
+    });
+    if (pending) { tell({ type: "loading" }); frame.go(pending); }
+  } catch (e) {
+    vc.innerHTML = "<b>The proxy couldn't start</b><p><small>" + String(e && e.message || e).replace(/</g, "&lt;") + "</small></p><p><small>The server needs HTTPS (or localhost) for its service worker.</small></p>";
+    tell({ type: "error", message: String(e && e.message || e) });
+  }
+
+  addEventListener("message", e => {
+    const m = e.data; if (!m || !m.pw) return;
+    if (!frame) { if (m.pw === "go") pending = m.url; return; }
+    if (m.pw === "go") { tell({ type: "loading" }); frame.go(m.url); }
+    else if (m.pw === "back") frame.back();
+    else if (m.pw === "forward") frame.forward();
+    else if (m.pw === "reload") { tell({ type: "loading" }); frame.reload(); }
+    else if (m.pw === "zoom") { try { el.contentDocument.documentElement.style.zoom = m.value; } catch {} }
+  });
+</script>
+</body>
+</html>
